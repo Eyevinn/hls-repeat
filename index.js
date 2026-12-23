@@ -16,6 +16,9 @@ class HLSRepeatVod {
       const parser = m3u8.createStream();
 
       parser.on('m3u', m3u => {
+        if (!m3u.items.StreamItem.length) {
+          return reject(new Error(`No variants in ${this.masterManifestUri}`));
+        }
         this.m3u = m3u;
         let mediaManifestPromises = [];
         let audioManifestPromises = [];
@@ -132,11 +135,7 @@ class HLSRepeatVod {
         reject("Failed to parse M3U8: " + err);
       });
       if (!_injectMasterManifest) {
-        fetch(this.masterManifestUri)
-          .then(res => {
-            res.body.pipe(parser);
-          })
-          .catch(reject);
+        this._fetchManifest(this.masterManifestUri, parser, reject);
       } else {
         _injectMasterManifest().pipe(parser);
       }
@@ -192,11 +191,30 @@ class HLSRepeatVod {
     return this.subtitleSegments[subtitleGroupId][lang].toString();
   }
 
+  // The parser emits 'm3u' for an error response too, with an empty manifest. Reading its first segment
+  // throws inside the event handler, where the caller can't catch it, so a manifest that can't be used
+  // has to be rejected here or in the 'm3u' handlers.
+  _fetchManifest(uri, parser, reject) {
+    fetch(uri)
+      .then(res => {
+        res.body.on('error', reject);
+        if (!res.ok) {
+          res.body.resume();
+          return reject(new Error(`Failed to fetch ${uri}: status ${res.status}`));
+        }
+        res.body.pipe(parser);
+      })
+      .catch(reject);
+  }
+
   _loadMediaManifest(mediaManifestUri, bandwidth, _injectMediaManifest) {
     return new Promise((resolve, reject) => {
       const parser = m3u8.createStream();
 
       parser.on('m3u', m3u => {
+        if (!m3u.items.PlaylistItem.length) {
+          return reject(new Error(`No segments in ${mediaManifestUri}`));
+        }
         if (!this.playlists[bandwidth]) {
           this.playlists[bandwidth] = m3u;
         }
@@ -214,11 +232,7 @@ class HLSRepeatVod {
         reject("Failed to parse M3U8: " + err);
       });
       if (!_injectMediaManifest) {
-        fetch(mediaManifestUri)
-          .then(res => {
-            res.body.pipe(parser);
-          })
-          .catch(reject);
+        this._fetchManifest(mediaManifestUri, parser, reject);
       } else {
         _injectMediaManifest(bandwidth).pipe(parser);
       }
@@ -230,6 +244,9 @@ class HLSRepeatVod {
       const parser = m3u8.createStream();
 
       parser.on('m3u', m3u => {
+        if (!m3u.items.PlaylistItem.length) {
+          return reject(new Error(`No segments in ${audioManifestUri}`));
+        }
         if (!this.audioSegments[audioGroupId][audioLang].length) {
           this.audioSegments[audioGroupId][audioLang] = m3u;
         }
@@ -247,11 +264,7 @@ class HLSRepeatVod {
         reject("Failed to parse M3U8: " + err);
       });
       if (!_injectAudioManifest) {
-        fetch(audioManifestUri)
-          .then(res => {
-            res.body.pipe(parser);
-          })
-          .catch(reject);
+        this._fetchManifest(audioManifestUri, parser, reject);
       } else {
         _injectAudioManifest(audioGroupId, audioLang).pipe(parser);
       }
@@ -263,6 +276,9 @@ class HLSRepeatVod {
       const parser = m3u8.createStream();
 
       parser.on('m3u', m3u => {
+        if (!m3u.items.PlaylistItem.length) {
+          return reject(new Error(`No segments in ${subtitleManifestUri}`));
+        }
         if (!this.subtitleSegments[subtitleGroupId][subtitleLang].length) {
           this.subtitleSegments[subtitleGroupId][subtitleLang] = m3u;
         }
@@ -280,11 +296,7 @@ class HLSRepeatVod {
         reject("Failed to parse M3U8: " + err);
       });
       if (!_injectSubtitleManifest) {
-        fetch(subtitleManifestUri)
-          .then(res => {
-            res.body.pipe(parser);
-          })
-          .catch(reject);
+        this._fetchManifest(subtitleManifestUri, parser, reject);
       } else {
         _injectSubtitleManifest(subtitleGroupId, subtitleLang).pipe(parser);
       }
