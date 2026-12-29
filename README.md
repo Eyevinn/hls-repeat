@@ -48,6 +48,8 @@ hlsVod.load().then(() => {
 
 Fetches and parses the master manifest and all media/audio/subtitle playlists, then repeats the segments.
 
+Rejects if any of them can't be fetched or parsed, or has no variants or segments.
+
 ### `getBandwidths()` → `number[]`
 
 Returns the list of bandwidths found in the master manifest.

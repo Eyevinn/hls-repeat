@@ -1,5 +1,6 @@
 const HLSRepeatVod = require('../index.js');
 const fs = require('fs');
+const http = require('http');
 const Readable = require('stream').Readable;
 
 describe("HLSRepeatVod", () => {
@@ -202,6 +203,83 @@ describe("HLSRepeatVod", () => {
       expect(subtitleSegmentCount).toEqual(originalSubtitleSegmentCount * mockVod.repetitions);
       
       done();
+    });
+  });
+
+  describe("when a manifest can't be used", () => {
+    const MASTER = [
+      '#EXTM3U',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="en",NAME="en",URI="audio.m3u8"',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="text",LANGUAGE="en",NAME="en",URI="subtitles.m3u8"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,AUDIO="aac",SUBTITLES="text"',
+      'video.m3u8',
+      ''
+    ].join('\n');
+    const MEDIA = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n';
+    const NO_ENTRIES = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-ENDLIST\n';
+    const MANIFESTS = {
+      '/master.m3u8': MASTER,
+      '/video.m3u8': MEDIA,
+      '/audio.m3u8': MEDIA,
+      '/subtitles.m3u8': MEDIA
+    };
+    const BAD_RESPONSES = {
+      'an error status and no body': [res => { res.statusCode = 500; res.end(); }, /status 500/],
+      'an error status and a body': [res => { res.statusCode = 404; res.end('{"message":"Not found"}'); }, /status 404/],
+      'an empty body': [res => res.end(), /No (variants|segments)/],
+      'no entries': [res => res.end(NO_ENTRIES), /No (variants|segments)/],
+      'a body that cannot be decompressed': [res => { res.setHeader('Content-Encoding', 'gzip'); res.end('not gzip'); }, /header check/]
+    };
+    let server;
+    let badUrl;
+    let respondBadly;
+
+    beforeEach(done => {
+      badUrl = null;
+      server = http.createServer((req, res) => {
+        if (req.url === badUrl) {
+          respondBadly(res);
+        } else {
+          res.end(MANIFESTS[req.url]);
+        }
+      });
+      server.listen(0, '127.0.0.1', done);
+    });
+
+    afterEach(done => server.close(done));
+
+    const load = () => {
+      const vod = new HLSRepeatVod(`http://127.0.0.1:${server.address().port}/master.m3u8`, 3);
+      return vod.load().then(() => vod);
+    };
+
+    it("loads the same manifests when they are fine", async () => {
+      const vod = await load();
+      [vod.getMediaManifest(1000000), vod.getAudioManifest('aac', 'en'), vod.getSubtitleManifest('text', 'en')].forEach(manifest => {
+        expect(manifest.match(/seg1\.ts/g).length).toBe(3);
+      });
+    });
+
+    Object.keys(MANIFESTS).forEach(url => {
+      Object.keys(BAD_RESPONSES).forEach(what => {
+        it(`rejects when ${url} has ${what}`, async () => {
+          const [respond, reason] = BAD_RESPONSES[what];
+          badUrl = url;
+          respondBadly = respond;
+          await expectAsync(load()).toBeRejectedWithError(reason);
+        });
+      });
+    });
+
+    it("rejects when an injected manifest has no segments", async () => {
+      const vod = new HLSRepeatVod('http://mock.com/mock.m3u8', 3);
+      const noEntries = () => {
+        const stream = new Readable();
+        stream.push(NO_ENTRIES);
+        stream.push(null);
+        return stream;
+      };
+      await expectAsync(vod.load(mockMasterManifest, noEntries)).toBeRejectedWithError(/No segments/);
     });
   });
 });
